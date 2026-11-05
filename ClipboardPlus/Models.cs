@@ -49,7 +49,7 @@ public sealed record ClipRow(long Id, ClipKind Kind, ClipSummary Summary, long B
     }
 }
 public sealed record HistoryQuery(string Search = "", string Filter = "All", int Offset = 0, int Limit = 80, DateTimeOffset? Since = null);
-public sealed record StoreStats(long Count, long Pinned, long PayloadBytes, long DiskBytes);
+public sealed record StoreStats(long Count, long Pinned, long PayloadBytes, long DiskBytes, long UsedBytes = 0);
 public static class TextExtensions
 {
     public static string Truncate(this string s, int length) => s.Length <= length ? s : s[..length] + "…";

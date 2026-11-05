@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private long refreshVersion;
     private bool exiting, initialized;
     private PasteDestination pasteDestination;
+    private bool preserveRename;
+    private IntPtr renameKeyboardHook;
+    private Native.HookProc? renameKeyHandler;
     private bool clipboardAction;
     private bool queryPending;
     private long lastRowPress;
@@ -38,10 +41,11 @@ public partial class MainWindow : Window
     {
         this.store = store; this.settings = settings; this.demo = demo;
         InitializeComponent();
+        UpdateSidebar();
         ClipList.ItemsSource = rows; LockedRowEditor.Submit = UnlockAndUseAsync;
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); await Safe(RefreshAsync); };
-        maintenance.Tick += async (_, _) => await Safe(async () => { await store.MaintainAsync(); MarkHistoryChanged(); });
-        Loaded += async (_, _) => { await InitializeAsync(); if (IsVisible) SearchBox.Focus(); };
+        maintenance.Tick += async (_, _) => await Safe(async () => { await store.MaintainAsync(); MarkHistoryChanged(); await CheckStorageAsync(); });
+        Loaded += async (_, _) => { await InitializeAsync(); if (IsVisible && !preserveRename) SearchBox.Focus(); };
         Closing += (_, e) => { if (!exiting) { e.Cancel = true; Hide(); } };
     }
     internal Task InitializeAsync() => initialization ??= InitializeCoreAsync();
@@ -50,7 +54,13 @@ public partial class MainWindow : Window
         initialized = true;
         Height = Math.Min(Height, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 16));
         var handle = new WindowInteropHelper(this).EnsureHandle();
-        clipboard = new(settings, async payload => { long saved = await store.AddAsync(payload); _ = Dispatcher.BeginInvoke(() => { if (saved == 0) { SetStatus("Sensitive content was not saved (see Settings → Sensitive content)."); if (!IsVisible && tray is not null) tray.ShowBalloonTip(3000, "Clipboard Plus", "Sensitive content was not saved.", System.Windows.Forms.ToolTipIcon.Info); } else MarkHistoryChanged(); }); }, text => Dispatcher.BeginInvoke(() => { SetStatus(text); if (!IsVisible && tray is not null && (text.StartsWith("Clip not saved:", StringComparison.Ordinal) || text.StartsWith("Full text saved.", StringComparison.Ordinal))) tray.ShowBalloonTip(5000, "Clipboard Plus", text, System.Windows.Forms.ToolTipIcon.Info); }));
+        HwndSource.FromHwnd(handle).AddHook((IntPtr hwnd, int msg, IntPtr wp, IntPtr lp, ref bool handled) =>
+        {
+            if (msg == 0x21 && preserveRename) { handled = true; return new IntPtr(3); } // MA_NOACTIVATE preserves Explorer's edit control.
+            return IntPtr.Zero;
+        });
+        IsVisibleChanged += (_, _) => { if (!IsVisible) EndRenameMode(); };
+        clipboard = new(settings, async payload => { long saved = await store.AddAsync(payload); _ = Dispatcher.BeginInvoke(() => { if (saved == 0) { SetStatus("Sensitive content was not saved (see Settings → Sensitive content)."); if (!IsVisible && tray is not null) tray.ShowBalloonTip(3000, "Clipboard Plus", "Sensitive content was not saved.", System.Windows.Forms.ToolTipIcon.Info); } else { MarkHistoryChanged(); _ = Safe(CheckStorageAsync); } }); }, text => Dispatcher.BeginInvoke(() => { SetStatus(text); if (!IsVisible && tray is not null && (text.StartsWith("Clip not saved:", StringComparison.Ordinal) || text.StartsWith("Full text saved.", StringComparison.Ordinal))) tray.ShowBalloonTip(5000, "Clipboard Plus", text, System.Windows.Forms.ToolTipIcon.Info); }));
         clipboard.Paused = demo;
         await clipboard.Ready;
         hotkeys = new(handle, ShowPanel);
@@ -60,6 +70,7 @@ public partial class MainWindow : Window
         if (demo) SetStatus("Demo workspace · capture paused · sample clips only");
         else if (settings.WindowsHistoryManaged) { try { SetStatus(WindowsHistorySettings.Apply(settings)); } catch (Exception e) { SetStatus("Could not apply Windows history preference: " + e.Message); } }
         loaded.TrySetResult();
+        _ = Safe(CheckStorageAsync);
         if (!demo) _ = Safe(CheckForUpdateOnStartupAsync);
         _ = Safe(async () => { while (!exiting && await store.RepairTextBatchAsync()) await Task.Delay(50); while (!exiting && await store.RepairImagesBatchAsync()) await Task.Delay(100); while (!exiting && await store.RepairGarbledTextBatchAsync()) await Task.Delay(100); if (!exiting && SearchBox.Text.Length > 0) MarkHistoryChanged(); });
     }
@@ -81,7 +92,7 @@ public partial class MainWindow : Window
         SetStatus($"Downloading Clipboard Plus {info.Version}…");
         string installer;
         try { using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10)); installer = await UpdateChecker.DownloadAsync(info, timeout.Token); }
-        catch (Exception e) { SetStatus("Update failed: " + e.Message); MessageBox.Show("The update could not be installed." + Environment.NewLine + Environment.NewLine + e.Message + Environment.NewLine + Environment.NewLine + "You can download it from the releases page instead.", "Clipboard Plus"); return; }
+        catch (Exception e) { SetStatus("Update failed: " + e.Message); AppDialog.Show("The update could not be installed." + Environment.NewLine + Environment.NewLine + e.Message + Environment.NewLine + Environment.NewLine + "You can download it from the releases page instead.", "Clipboard Plus"); return; }
         for (int i = 0; i < 100 && clipboardAction; i++) await Task.Delay(50);
         if (clipboardAction) { SetStatus("Finish the current paste, then choose Check for updates again."); return; }
         UpdateChecker.LaunchInstallerAfterExit(installer);
@@ -99,11 +110,15 @@ public partial class MainWindow : Window
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Exit Clipboard Plus", null, (_, _) => Dispatcher.Invoke(Exit));
         tray.ContextMenuStrip = menu;
+        tray.BalloonTipClicked += (_, _) => Dispatcher.Invoke(() => { ShowPanel(Native.GetForegroundWindow()); if (pendingStorageWarning > 0) ShowStorageWarning(); });
         tray.DoubleClick += (_, _) => Dispatcher.Invoke(() => ShowPanel(Native.GetForegroundWindow()));
     }
-    private void Exit()
+    private bool stopping;
+    private async void Exit()
     {
-        if (exiting) return;
+        if (exiting || stopping) return;
+        stopping = true;
+        await clipboard.DrainAsync();
         Cleanup();
         System.Windows.Application.Current.Shutdown();
     }
@@ -112,7 +127,7 @@ public partial class MainWindow : Window
         for (int i = 0; i < 100 && clipboardAction; i++) await Task.Delay(50);
         if (!clipboardAction) Exit();
     }
-    private void Cleanup() { exiting = true; maintenance.Stop(); searchTimer.Stop(); clipboard.Dispose(); hotkeys.Dispose(); tray.Dispose(); appIcon?.Dispose(); }
+    private void Cleanup() { EndRenameMode(); exiting = true; maintenance.Stop(); searchTimer.Stop(); clipboard.Dispose(); hotkeys.Dispose(); tray.Dispose(); appIcon?.Dispose(); }
     public void ShowPanel(IntPtr target)
         => ShowPanel(Native.CaptureDestination(target));
     public void ShowPanel(PasteDestination target)
@@ -120,7 +135,41 @@ public partial class MainWindow : Window
         if (clipboardAction) { pendingPanel = target; return; }
         if (target.Window != new WindowInteropHelper(this).Handle && !OwnedWindows.Cast<Window>().Any(w => new WindowInteropHelper(w).Handle == target.Window)) pasteDestination = target;
         if (IsVisible && target.Window == new WindowInteropHelper(this).Handle) { Hide(); return; }
-        Show(); WindowState = WindowState.Normal; Activate(); SearchBox.Focus(); SearchBox.SelectAll(); ScheduleRefresh();
+        preserveRename = Native.IsExplorerRename(pasteDestination);
+        ShowActivated = !preserveRename; Topmost = preserveRename;
+        Native.SetNoActivate(new WindowInteropHelper(this).Handle, preserveRename);
+        SearchBox.IsEnabled = !preserveRename;
+        Show(); WindowState = WindowState.Normal;
+        if (preserveRename) { BeginRenameMode(); SetStatus("Explorer rename stays active. Select clips with the mouse, then Paste or Enter. Search requires leaving rename mode."); }
+        else { Activate(); SearchBox.Focus(); SearchBox.SelectAll(); }
+        ScheduleRefresh();
+        if (pendingStorageWarning > 0 && !preserveRename) Dispatcher.BeginInvoke(ShowStorageWarning);
+    }
+    private void BeginRenameMode()
+    {
+        if (renameKeyboardHook != IntPtr.Zero) return;
+        renameKeyHandler = (code, wp, lp) =>
+        {
+            if (code < 0) return Native.CallNextHookEx(renameKeyboardHook, code, wp, lp);
+            int key = System.Runtime.InteropServices.Marshal.ReadInt32(lp);
+            if (code >= 0 && IsVisible && preserveRename && Native.GetForegroundWindow() == pasteDestination.Window && (key == 0x0D || key == 0x1B))
+            {
+                if (wp.ToInt32() == 0x100)
+                {
+                    bool plain = Native.GetAsyncKeyState(0x11) < 0;
+                    Dispatcher.BeginInvoke(async () => { if (key == 0x1B) Hide(); else await Safe(() => PasteAsync(plain)); });
+                }
+                return new IntPtr(1);
+            }
+            return Native.CallNextHookEx(renameKeyboardHook, code, wp, lp);
+        };
+        renameKeyboardHook = Native.SetWindowsHookEx(13, renameKeyHandler, Native.GetModuleHandle(null), 0);
+    }
+    private void EndRenameMode()
+    {
+        if (renameKeyboardHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(renameKeyboardHook); renameKeyboardHook = IntPtr.Zero; }
+        Native.SetNoActivate(new WindowInteropHelper(this).Handle, false);
+        preserveRename = false; Topmost = false; ShowActivated = true; SearchBox.IsEnabled = true;
     }
     private void SetStatus(string text)
     {
@@ -131,7 +180,7 @@ public partial class MainWindow : Window
     private void PasteNotice(string text)
     {
         SetStatus(text);
-        if (!IsVisible && !demo) tray.ShowBalloonTip(3500, "Clipboard Plus", text, System.Windows.Forms.ToolTipIcon.Info);
+        if (!IsVisible && !demo && tray is not null) tray.ShowBalloonTip(3500, "Clipboard Plus", text, System.Windows.Forms.ToolTipIcon.Info);
     }
     private void FinishClipboardAction()
     {
@@ -141,7 +190,7 @@ public partial class MainWindow : Window
     }
     private async Task Safe(Func<Task> action)
     {
-        try { await action(); } catch (Exception e) { SetStatus(e.Message); }
+        try { await action(); } catch (Exception e) { PasteNotice(e.Message); }
     }
     // New captures appear on their own unless that would move rows under your pointer or interrupt typing a password;
     // in that case the "New clips" button waits for you.
@@ -225,7 +274,7 @@ public partial class MainWindow : Window
             }
         }
         foreach (var row in rows.Where(r => selected.Contains(r.Id))) if (!ClipList.SelectedItems.Contains(row)) ClipList.SelectedItems.Add(row);
-        if (ClipList.SelectedItems.Count == 0) ClipList.SelectedItem = rows.FirstOrDefault();
+
         PasteButton.IsEnabled = ClipList.SelectedItem is not null;
         EmptyPanel.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyTitle.Text = SearchBox.Text.Length > 0 ? "No matching clips" : "Your next idea starts here";
@@ -254,6 +303,7 @@ public partial class MainWindow : Window
         if (PasteButton is not null) PasteButton.IsEnabled = ClipList.SelectedItem is not null;
         if (CopySelectedButton is not null) { CopySelectedButton.IsEnabled = ClipList.SelectedItems.Count > 0; CopySelectedButton.Content = $"⧉  Copy ({ClipList.SelectedItems.Count})"; }
     }
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) { ClipList.UnselectAll(); SetStatus("Selection cleared. History is unchanged."); }
     private async void Pin_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -290,7 +340,7 @@ public partial class MainWindow : Window
         long? queueId = fromQueue && pasteQueue.TryPeek(out long next) ? next : null;
         if (fromQueue && queueId is null) return;
         // Snapshot the whole selection (list order) before any await so refreshes cannot change what is pasted.
-        var selectionIds = fromQueue || supplied is not null || copyOnly ? [] : SnapshotSelection(clickedId);
+        var selectionIds = fromQueue || supplied is not null || (copyOnly && clickedId is not null) ? [] : SnapshotSelection(clickedId);
         IReadOnlyList<ClipPayload>? many = null;
         ClipPayload? payload = null;
         if (selectionIds.Length > 1)
@@ -301,9 +351,11 @@ public partial class MainWindow : Window
                 var item = await LoadAsync(itemId);
                 if (item is null) { SetStatus("A selected clip was removed. Nothing was pasted; select the remaining items again."); await RefreshAsync(); return; }
                 loaded.Add(item);
+                if (loaded.Sum(p => (p.Image?.LongLength ?? 0) + (long)(p.Text.Length + (p.Html?.Length ?? 0) + (p.Rtf?.Length ?? 0)) * 2) > 128 * 1048576L) throw new InvalidOperationException("Select fewer items: combined data is limited to 128 MB.");
             }
             many = loaded;
-            payload = plain ? new ClipPayload { Text = string.Join(Environment.NewLine, loaded.Select(p => p.Kind == ClipKind.Files ? string.Join(Environment.NewLine, p.Paths) : p.Text).Where(t => t.Length > 0)), Source = "Clipboard Plus" } : loaded[0];
+            if (plain && loaded.Any(p => p.Kind == ClipKind.Image)) throw new InvalidOperationException("Exact text cannot include images. Choose text or file paths, or use normal Paste for attachments.");
+            payload = plain ? new ClipPayload { Text = string.Join(Environment.NewLine, loaded.Select(p => p.Kind == ClipKind.Files ? string.Join(Environment.NewLine, p.Paths) : p.Text)), Source = "Clipboard Plus" } : loaded[0];
             if (plain) many = null;
         }
         else payload = supplied ?? ((queueId ?? selectedId) is { } id ? await LoadAsync(id) : null);
@@ -312,6 +364,7 @@ public partial class MainWindow : Window
             if (queueId is not null) { pasteQueue.Dequeue(); UpdateQueue(); SetStatus("A queued clip was removed. Continue with the next item."); }
             return;
         }
+        if (plain && payload.Kind == ClipKind.Image) throw new InvalidOperationException("This image has no exact text. Use Preview to extract text or use normal Paste.");
         Task PutNow() => many is null ? clipboard.PutAsync(payload, plain) : clipboard.PutManyAsync(many);
         if (copyOnly) { await PutNow(); SetStatus("Copied. Ready to paste anywhere."); return; }
         var pasteTarget = destination.Window;
@@ -320,11 +373,13 @@ public partial class MainWindow : Window
             await PutNow();
             SetStatus("Copied. Open Clipboard Plus from your destination app using the shortcut to paste directly."); return;
         }
-        if (!Native.IsOurWindow(Native.GetForegroundWindow()))
+        if (!Native.IsOurWindow(Native.GetForegroundWindow()) && !(preserveRename && Native.GetForegroundWindow() == pasteTarget))
         {
             await PutNow();
             PasteNotice("Copied. Focus changed while preparing the clip; use Ctrl+V where you want to paste."); return;
         }
+        if (many is not null && many.Any(p => p.Kind is ClipKind.Text or ClipKind.Link) && many.Any(p => p.Kind is ClipKind.Files or ClipKind.Image))
+            if (AppDialog.Show(this, "This selection contains text and attachments. The destination chooses which format it accepts; it may not paste both. Continue?", "Mixed selection", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         Hide();
         if (Native.GetForegroundWindow() != pasteTarget) Native.SetForegroundWindow(pasteTarget);
         for (int i = 0; i < 10 && Native.GetForegroundWindow() != pasteTarget; i++) await Task.Delay(10);
@@ -417,9 +472,12 @@ public partial class MainWindow : Window
     {
         if (ClipList.SelectedItem is ClipRow row) await OpenPreviewAsync(row);
     });
+    private long previewRequest;
     internal async Task<PreviewWindow?> OpenPreviewAsync(ClipRow row)
     {
+        long request = ++previewRequest;
         var payload = await LoadAsync(row.Id);
+        if (request != previewRequest) return null;
         if (payload is null) { SetStatus("This clip is no longer in history."); return null; }
         var preview = new PreviewWindow(payload, async text => { var p = new ClipPayload { Kind = ClipKind.Text, Text = text, Source = "Clipboard Plus OCR" }; await store.AddAsync(p); await clipboard.PutAsync(p); SetStatus("Extracted text copied and saved."); }) { Owner = this };
         preview.Show(); return preview;
@@ -437,8 +495,8 @@ public partial class MainWindow : Window
         var menu = BuildActionsMenu();
         var dpi = VisualTreeHelper.GetDpi(this);
         var work = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
-        menu.MaxHeight = Math.Max(120, Math.Min(560, work.Height / dpi.DpiScaleY - 24));
-        menu.MaxWidth = Math.Max(120, Math.Min(480, work.Width / dpi.DpiScaleX - 24));
+        menu.MaxHeight = Math.Max(80, Math.Min(560, (work.Height / dpi.DpiScaleY - 24) / (InterfaceSizing.Percent / 100d)));
+        menu.MaxWidth = Math.Max(100, Math.Min(480, (work.Width / dpi.DpiScaleX - 24) / (InterfaceSizing.Percent / 100d)));
         menu.MinWidth = Math.Min(320, menu.MaxWidth);
         menu.PlacementTarget = button;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
@@ -492,7 +550,7 @@ public partial class MainWindow : Window
     private async Task DeleteSelectedAsync()
     {
         var selected = ClipList.SelectedItems.Cast<ClipRow>().ToArray(); if (selected.Length == 0) return;
-        if (MessageBox.Show(this, $"Delete {selected.Length} selected clip(s) from history? Original files will not be deleted.", "Delete clips", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (AppDialog.Show(this, $"Delete {selected.Length} selected clip(s) from history? Original files will not be deleted.", "Delete clips", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await store.DeleteAsync(selected.Select(r => r.Id)); await RefreshAsync(); SetStatus("Selected clips deleted.");
     }
     private async Task EditSnippetAsync(string text = "")
@@ -504,7 +562,60 @@ public partial class MainWindow : Window
     }
     private async void Snippet_Click(object sender, RoutedEventArgs e) => await Safe(() => EditSnippetAsync());
     private void Pause_Click(object sender, RoutedEventArgs e) { clipboard.Paused = !clipboard.Paused; UpdateSettingsLabels(); SetStatus(clipboard.Paused ? "Capture paused. Existing history is still available." : "●  Ready to capture"); }
-    private void UpdateSettingsLabels() { ShortcutLabel.Text = settings.ReplaceWinV ? "Win + V" : settings.Hotkey.Replace("+", " + "); PauseButton.Content = clipboard.Paused ? "▶   Resume capture" : "Ⅱ   Pause capture"; }
+    private void UpdateSettingsLabels() { ShortcutLabel.Text = settings.ReplaceWinV ? "Win + V" : settings.Hotkey.Replace("+", " + "); PauseButton.ToolTip = clipboard.Paused ? "Resume capture" : "Pause capture"; UpdateSidebar(); }
+    private int pendingStorageWarning;
+    private bool checkingStorage;
+    private async Task CheckStorageAsync()
+    {
+        if (checkingStorage || demo || exiting) return;
+        checkingStorage = true;
+        try
+        {
+            var stats = await store.StatsAsync(); var observed = StoragePolicy.Observe(settings, stats.UsedBytes);
+            if (observed.Settings != settings) { observed.Settings.Save(store.Root); settings = observed.Settings; }
+            if (observed.Notify == 0) return;
+            pendingStorageWarning = observed.Notify;
+            if (IsVisible && !preserveRename) ShowStorageWarning();
+            else tray.ShowBalloonTip(5000, "History storage", $"History storage is {observed.Notify}% full. Click to expand the quota or manage reminders.", System.Windows.Forms.ToolTipIcon.Info);
+        }
+        finally { checkingStorage = false; }
+    }
+    private void ShowStorageWarning()
+    {
+        if (pendingStorageWarning == 0 || !IsVisible || preserveRename) return;
+        int level = pendingStorageWarning; pendingStorageWarning = 0;
+        var answer = StorageWindow.Warn(this, level);
+        if (answer.Disable) { settings = settings with { StorageRemindersDisabled = true }; settings.Save(store.Root); }
+        if (answer.Expand) new StorageWindow(store, settings, async value => { value.Save(store.Root); settings = value; await store.ConfigureAsync(value); clipboard.Configure(value); }) { Owner = this }.ShowDialog();
+    }
+    internal void ScaleSplitter() { double width = Math.Max(8, 6 / (InterfaceSizing.Percent / 100d)); SplitterColumn.Width = new GridLength(width); SidebarSplitter.Width = width; }
+    private void UpdateSidebar()
+    {
+        SidebarColumn.Width = new GridLength(settings.SidebarExpanded ? settings.SidebarExpandedWidth : settings.SidebarWidth);
+        foreach (var button in SidebarPanel.Children.OfType<Button>().Skip(1))
+        {
+            string icon = button == PauseButton ? (clipboard?.Paused == true ? "▶" : "Ⅱ") : button.Content.ToString()!.Split(' ')[0];
+            button.Content = settings.SidebarExpanded ? icon + "  " + button.ToolTip : icon;
+            button.Padding = new Thickness(4, 7, 4, 7);
+            button.Margin = new Thickness(0, 2, 0, 2);
+            System.Windows.Automation.AutomationProperties.SetName(button, button.ToolTip.ToString());
+        }
+        ShortcutLabel.Visibility = settings.SidebarExpanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void Hamburger_Click(object sender, RoutedEventArgs e)
+    {
+        settings = settings with { SidebarExpanded = !settings.SidebarExpanded }; UpdateSidebar();
+        try { settings.Save(store.Root); } catch (Exception error) { SetStatus(error.Message); }
+    }
+    private void Sidebar_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        // Expanded and compact widths remain independent, including after dragging.
+        settings = settings.SidebarExpanded
+            ? settings with { SidebarExpandedWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 240) }
+            : settings with { SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 48, 240) };
+        UpdateSidebar();
+        try { settings.Save(store.Root); } catch (Exception error) { SetStatus(error.Message); }
+    }
     private async void Settings_Click(object sender, RoutedEventArgs e) => await Safe(async () =>
     {
         var dialog = new SettingsWindow(settings, store, async value =>
@@ -520,10 +631,10 @@ public partial class MainWindow : Window
                 value.Save(store.Root);
             }
             catch { hotkeys.Configure(settings); throw; }
-            settings = value; clipboard.Configure(value); await store.ConfigureAsync(value); App.ApplyTheme(value.Theme); UpdateSettingsLabels();
+            settings = value; clipboard.Configure(value); await store.ConfigureAsync(value); App.ApplyTheme(value.Theme); InterfaceSizing.Set(value.InterfaceScale); UpdateSettingsLabels();
             if (!demo) { try { SetStatus(WindowsHistorySettings.Apply(value)); } catch (Exception e) { SetStatus("App settings saved. Windows history could not be changed: " + e.Message); } }
         }, hotkeys.SetSuspended) { Owner = this };
-        dialog.ShowDialog(); await RefreshAsync();
+        dialog.ShowDialog(); await RefreshAsync(); await CheckStorageAsync();
     });
     private async void Window_KeyDown(object sender, KeyEventArgs e)
     {
@@ -560,7 +671,17 @@ public partial class MainWindow : Window
         preview.Show(); await Task.Delay(300); preview.UpdateLayout();
         RenderWindow(preview, Path.Combine(directory, "image-preview.png")); preview.Close();
         var options = new SettingsWindow(settings, store, _ => Task.CompletedTask) { Owner = this };
-        options.Show(); await Task.Delay(250); options.UpdateLayout(); RenderWindow(options, Path.Combine(directory, "settings.png")); options.Close();
+        options.Show(); await Task.Delay(250); options.UpdateLayout(); RenderWindow(options, Path.Combine(directory, "settings.png"));
+        foreach (int scale in new[] { 25, 100, 250 })
+        {
+            InterfaceSizing.Set(scale); await Task.Delay(100); options.UpdateLayout(); UpdateLayout();
+            RenderWindow(options, Path.Combine(directory, $"settings-{scale}.png"));
+            RenderWindow(this, Path.Combine(directory, $"history-scale-{scale}.png"));
+            if (options.Content is ScrollViewer viewport) { viewport.ScrollToBottom(); viewport.ScrollToRightEnd(); await Task.Delay(50); options.UpdateLayout(); RenderWindow(options, Path.Combine(directory, $"settings-{scale}-actions.png")); viewport.ScrollToTop(); viewport.ScrollToLeftEnd(); }
+        }
+        InterfaceSizing.Set(100); options.Close();
+        var quota = new StorageWindow(store, settings, _ => Task.CompletedTask) { Owner = this };
+        quota.Show(); await Task.Delay(100); quota.UpdateLayout(); RenderWindow(quota, Path.Combine(directory, "storage-quota.png")); quota.Close();
         App.ApplyTheme("Light"); await Task.Delay(100); UpdateLayout(); RenderWindow(this, Path.Combine(directory, "history-light.png"));
         await RenderActionsMenuAsync(directory, "light");
         var text = await PreviewWindow.ExtractTextAsync(payload.Image!);
@@ -609,14 +730,15 @@ public partial class MainWindow : Window
             await Task.Delay(100);
             ShowPanel(new WindowInteropHelper(target).Handle);
             await RefreshAsync();
+            ClipList.SelectedItem = rows.Single();
             await PasteAsync();
             for (int i = 0; i < 40 && destination.Text != expected; i++) await Task.Delay(25);
-            if (destination.Text != expected) throw new InvalidOperationException($"Paste verification: {StatusLabel.Text}; length={destination.Text.Length}; focus={destination.IsKeyboardFocused}; focusedType={Keyboard.FocusedElement?.GetType().Name}; targetActive={target.IsActive}; clipboardMatches={System.Windows.Clipboard.GetText() == expected}");
+            if (destination.Text != expected) throw new InvalidOperationException($"Paste verification: {StatusLabel.Text}; length={destination.Text.Length}; focus={destination.IsKeyboardFocused}; focusedType={Keyboard.FocusedElement?.GetType().Name}; targetActive={target.IsActive}; clipboardMatches={(await ClipboardNativeText.ReadAsync() ?? "") == expected}");
             // Repeat against different clicked rows while a previous row and queue remain selected.
             var firstId = rows.Single().Id;
             for (int round = 0; round < 20; round++)
             {
-                string nextText = $"Different clicked item {round}";
+                string nextText = $"Different clicked item {round} — שלום 你好 😀";
                 long nextId = await store.AddAsync(new() { Text = nextText });
                 destination.Clear(); target.Activate(); destination.Focus();
                 await Task.Delay(60);
@@ -629,7 +751,7 @@ public partial class MainWindow : Window
                 if (round % 2 == 0) ClipList.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent, Source = container });
                 else { ClipList.SelectedItem = clickedRow; await PasteAsync(); }
                 for (int i = 0; i < 80 && (destination.Text != nextText || clipboardAction); i++) await Task.Delay(25);
-                if (destination.Text != nextText || pasteQueue.Count != round + 1) throw new InvalidOperationException($"Repeated double-click round={round}, text={destination.Text}, expected={nextText}, queue={pasteQueue.Count}, busy={clipboardAction}, clicked={container.DataContext}, status={StatusLabel.Text}");
+                if (destination.Text != nextText || pasteQueue.Count != round + 1) throw new InvalidOperationException($"Repeated double-click round={round}, textLength={destination.Text.Length}, matches={destination.Text == nextText}, queue={pasteQueue.Count}, busy={clipboardAction}, clicked={container.DataContext}, status={StatusLabel.Text}");
             }
             return !IsVisible;
         }
@@ -666,7 +788,14 @@ public partial class MainWindow : Window
                 window.ClipList.SelectedItem = window.rows.Single(r => r.Id == (i % 2 == 0 ? oldId : id));
                 // With no valid destination, the full Paste flow must still copy the right item.
                 await window.PasteAsync(clickedId: i % 2 == 0 ? id : null);
-                if (System.Windows.Clipboard.GetText() != expected || window.pasteQueue.Count != 1) throw new InvalidOperationException($"routing round {i}: clipboard='{System.Windows.Clipboard.GetText()}' expected='{expected}' queue={window.pasteQueue.Count} status={window.StatusLabel.Text}");
+                string actual = "";
+                for (int read = 0; read < 10; read++)
+                {
+                    try { actual = (await ClipboardNativeText.ReadAsync() ?? ""); } catch (System.Runtime.InteropServices.ExternalException) when (read < 9) { }
+                    if (actual.Length != 0) break; // Never retry a wrong nonempty payload into an apparent pass.
+                    await Task.Delay(20);
+                }
+                if (actual != expected || window.pasteQueue.Count != 1) throw new InvalidOperationException($"routing round {i}: clipboardMatches={actual == expected} selectedIds={string.Join(",", window.ClipList.SelectedItems.Cast<ClipRow>().Select(r => r.Id))} wantedId={id} publishedSequence={window.clipboard.PublishedSequence} currentSequence={Native.GetClipboardSequenceNumber()} queue={window.pasteQueue.Count}");
             }
             // Search changes invalidate a query immediately, before its debounce fires.
             var pending = window.RefreshAsync(); window.SearchBox.Text = "not-in-any-fixture";
@@ -677,6 +806,46 @@ public partial class MainWindow : Window
         }
         finally { window.Cleanup(); window.Close(); }
     }
+    internal static async Task<bool> VerifySidebarAsync(HistoryStore store)
+    {
+        var window = new MainWindow(store, new() { Hotkey = "Ctrl+Alt+F9" }, true) { ShowActivated = false };
+        try
+        {
+            await window.InitializeAsync(); window.Show(); window.UpdateLayout();
+            if (window.settings.SidebarExpanded || window.SidebarColumn.ActualWidth != 56) return false;
+            window.SidebarColumn.Width = new GridLength(72); window.UpdateLayout();
+            window.Sidebar_DragCompleted(window, new(16, 0, false));
+            window.Hamburger_Click(window, new()); window.UpdateLayout();
+            if (window.SidebarColumn.ActualWidth < 180 || window.settings.SidebarWidth != 72) return false;
+            window.SidebarColumn.Width = new GridLength(210); window.UpdateLayout();
+            window.Sidebar_DragCompleted(window, new(30, 0, false));
+            window.Hamburger_Click(window, new()); window.UpdateLayout();
+            var saved = AppSettings.Load(store.Root);
+            return window.SidebarColumn.ActualWidth == 72 && saved.SidebarWidth == 72 && saved.SidebarExpandedWidth == 210 && !saved.SidebarExpanded;
+        }
+        finally { window.Cleanup(); window.Close(); }
+    }
+    internal static async Task<bool> VerifyClearSelectionAsync(HistoryStore store)
+    {
+        var window = new MainWindow(store, new() { Hotkey = "Ctrl+Alt+F9" }, true);
+        try
+        {
+            await window.InitializeAsync();
+            window.ClipList.SelectedItems.Add(window.rows[0]); window.ClipList.SelectedItems.Add(window.rows[70]);
+            if (window.ClipList.SelectedItems.Count != 2) return false;
+            window.ClearSelection_Click(window, new()); await window.RefreshAsync();
+            if (window.ClipList.SelectedItems.Count != 0 || window.PasteButton.IsEnabled || window.CopySelectedButton.IsEnabled) return false;
+            window.ClipList.SelectedItems.Add(window.rows[3]); window.ClipList.SelectedItems.Remove(window.rows[3]); await window.RefreshAsync();
+            if (window.ClipList.SelectedItems.Count != 0) return false;
+            window.SearchBox.Text = "regression"; await window.RefreshAsync();
+            window.offset = 80; await window.RefreshAsync();
+            window.ClearSelection_Click(window, new());
+            window.offset = 0; window.SearchBox.Text = ""; await window.RefreshAsync();
+            await store.AddAsync(new() { Text = "incoming item after clear" }); await window.RefreshAsync();
+            return window.ClipList.SelectedItems.Count == 0 && !window.PasteButton.IsEnabled && (await store.StatsAsync()).Count == 91;
+        }
+        finally { window.Cleanup(); window.Close(); }
+    }
     internal static async Task<bool> VerifySelectionRefreshAsync(HistoryStore store)
     {
         var window = new MainWindow(store, new() { Hotkey = "Ctrl+Alt+F9" }, true);
@@ -684,6 +853,7 @@ public partial class MainWindow : Window
         {
             await window.InitializeAsync();
             var ids = window.rows.Take(2).Select(r => r.Id).ToArray();
+            window.ClipList.SelectedItems.Add(window.rows.Single(r => r.Id == ids[0]));
             window.ClipList.SelectedItems.Add(window.rows.Single(r => r.Id == ids[1]));
             await window.RefreshAsync();
             if (window.ClipList.SelectedItems.Count != 2) return false;
@@ -751,7 +921,7 @@ public partial class MainWindow : Window
             // No Copy beforehand: Paste prepares every selected item, in list order, even without a paste destination.
             await window.PasteAsync();
             var expected = string.Join(Environment.NewLine, window.rows.Where(r => ids.Contains(r.Id)).Select(r => r.Id == ids[0] ? a : b));
-            return System.Windows.Clipboard.GetText() == expected;
+            return (await ClipboardNativeText.ReadAsync() ?? "") == expected;
         }
         finally { window.Cleanup(); window.Close(); }
     }

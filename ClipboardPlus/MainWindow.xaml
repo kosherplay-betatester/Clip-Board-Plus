@@ -9,34 +9,28 @@
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True"><Button Content="&#x2013;" FontSize="18" Style="{StaticResource CaptionButton}" Click="Minimize_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize"/><Button Content="&#x2715;" Style="{StaticResource CloseCaptionButton}" Margin="2,0,0,0" Click="Hide_Click" ToolTip="Hide to tray (Esc)" AutomationProperties.Name="Close to tray"/></StackPanel>
   </Grid>
   <Grid Grid.Row="1">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="56" MinWidth="48" MaxWidth="240"/><ColumnDefinition x:Name="SplitterColumn" Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
-    <DockPanel Margin="14,22,14,16">
-     <StackPanel DockPanel.Dock="Bottom">
-      <Border Padding="12" CornerRadius="8" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Margin="0,0,0,16"><StackPanel><TextBlock Text="QUICK ACCESS" FontSize="9" Foreground="{DynamicResource MutedBrush}"/><TextBlock x:Name="ShortcutLabel" Text="Ctrl + Shift + V" Margin="0,7,0,0" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold"/></StackPanel></Border>
-      <Button x:Name="PauseButton" Content="Ⅱ   Pause capture" Style="{StaticResource NavButton}" Click="Pause_Click"/>
-      <Button Content="⚙   Settings" Style="{StaticResource NavButton}" Click="Settings_Click"/>
-     </StackPanel>
-     <StackPanel>
-      <TextBlock Text="WORKSPACE" FontSize="10" Foreground="{DynamicResource MutedBrush}" Margin="14,0,0,14"/>
-      <Button Content="▤   All history" Tag="All" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Button Content="★   Pinned" Tag="Pinned" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="12,17"/>
-      <TextBlock Text="CONTENT" FontSize="10" Foreground="{DynamicResource MutedBrush}" Margin="14,0,0,10"/>
-      <Button Content="≡   Text &amp; code" Tag="Text" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Button Content="▧   Images" Tag="Image" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Button Content="↗   Links" Tag="Link" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Button Content="▱   Files &amp; folders" Tag="Files" Style="{StaticResource NavButton}" Click="Filter_Click"/>
-      <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="12,17"/>
-      <Button Content="+   New snippet" Style="{StaticResource NavButton}" Click="Snippet_Click"/>
-     </StackPanel>
-    </DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="SidebarPanel" Margin="4,6">
+     <Button Content="☰" Click="Hamburger_Click" ToolTip="Expand or collapse navigation" AutomationProperties.Name="Toggle navigation" Padding="5"/>
+     <Button Content="▤" ToolTip="All history" Tag="All" Click="Filter_Click"/>
+     <Button Content="★" ToolTip="Pinned" Tag="Pinned" Click="Filter_Click"/>
+     <Button Content="≡" ToolTip="Text &amp; code" Tag="Text" Click="Filter_Click"/>
+     <Button Content="▧" ToolTip="Images" Tag="Image" Click="Filter_Click"/>
+     <Button Content="↗" ToolTip="Links" Tag="Link" Click="Filter_Click"/>
+     <Button Content="▱" ToolTip="Files &amp; folders" Tag="Files" Click="Filter_Click"/>
+     <Button Content="+" ToolTip="New snippet" Click="Snippet_Click"/>
+     <Button x:Name="PauseButton" Content="Ⅱ" ToolTip="Pause capture" Click="Pause_Click"/>
+     <Button Content="⚙" ToolTip="Settings" Click="Settings_Click"/>
+     <TextBlock x:Name="ShortcutLabel" Visibility="Collapsed" TextWrapping="Wrap" Margin="4,12" Foreground="{DynamicResource MutedBrush}"/>
+    </StackPanel></ScrollViewer>
    </Border>
-   <Grid Grid.Column="1" Margin="22,6,22,4">
+   <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="{DynamicResource BorderBrush}" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" DragCompleted="Sidebar_DragCompleted" ToolTip="Drag to resize navigation"/>
+   <Grid Grid.Column="2" Margin="12,6,12,4">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid><StackPanel><TextBlock x:Name="Heading" Text="All history" FontSize="21" FontWeight="SemiBold"/></StackPanel><Button Content="New snippet" HorizontalAlignment="Right" VerticalAlignment="Top" Click="Snippet_Click"/></Grid>
     <Grid Grid.Row="1" Margin="0,6,0,6"><TextBox x:Name="SearchBox" FontSize="14" Padding="12,5" TextChanged="Search_Changed" AutomationProperties.Name="Search clipboard history" ToolTip="Search words, filename, or source app. Ctrl+F to focus."/><TextBlock x:Name="SearchHint" Text="Search your clipboard…" IsHitTestVisible="False" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="13,0"/></Grid>
-    <DockPanel Grid.Row="2" Margin="0,0,0,5"><ComboBox x:Name="DateFilter" Width="130" DockPanel.Dock="Right" SelectionChanged="Date_Changed" SelectedIndex="0" AutomationProperties.Name="Date filter"><ComboBoxItem Content="Any time"/><ComboBoxItem Content="Today"/><ComboBoxItem Content="Last 7 days"/><ComboBoxItem Content="Last 30 days"/></ComboBox><Button x:Name="CopySelectedButton" Content="⧉  Copy (0)" Click="Copy_Click" DockPanel.Dock="Right" IsEnabled="False" Margin="8,0" Padding="9,3" ToolTip="Copy selected items together. The destination chooses the formats it supports." AutomationProperties.Name="Copy selected items"/><TextBlock x:Name="ResultLabel" Text="RECENT CLIPS" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" FontSize="10"/></DockPanel>
+    <DockPanel Grid.Row="2" Margin="0,0,0,5"><ComboBox x:Name="DateFilter" Width="130" DockPanel.Dock="Right" SelectionChanged="Date_Changed" SelectedIndex="0" AutomationProperties.Name="Date filter"><ComboBoxItem Content="Any time"/><ComboBoxItem Content="Today"/><ComboBoxItem Content="Last 7 days"/><ComboBoxItem Content="Last 30 days"/></ComboBox><Button x:Name="CopySelectedButton" Content="⧉  Copy (0)" Click="Copy_Click" DockPanel.Dock="Right" IsEnabled="False" Margin="8,0" Padding="9,3" ToolTip="Copy selected items together. The destination chooses the formats it supports." AutomationProperties.Name="Copy selected items"/><Button Content="Clear selection" Click="ClearSelection_Click" DockPanel.Dock="Right" Padding="7,3" ToolTip="Clear every selected item, including items outside the viewport"/><TextBlock x:Name="ResultLabel" Text="RECENT CLIPS" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" FontSize="10"/></DockPanel>
     <Grid Grid.Row="3">
      <ListBox x:Name="ClipList" SelectionMode="Extended" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" PreviewMouseLeftButtonDown="Clip_PreviewMouseDown" MouseDoubleClick="Clip_DoubleClick" SelectionChanged="Selection_Changed" AutomationProperties.Name="Clipboard history">
       <ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Border Width="38" Height="38" VerticalAlignment="Center" CornerRadius="6" Background="{DynamicResource BackgroundBrush}"><Grid><TextBlock Text="{Binding Icon}" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/><Button Tag="{Binding}" Click="Thumbnail_Click" Padding="0" BorderThickness="0" Background="Transparent" ToolTip="Open this image"><Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers><DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style><Image Source="{Binding Thumbnail}" Stretch="Uniform"/></Button></Grid></Border><StackPanel Grid.Column="1"><TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Preview}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/><TextBlock Text="{Binding Meta}" FontSize="10" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/><local:MediaControls Source="{Binding Summary.MediaSource}"/><local:LockedRowEditor><local:LockedRowEditor.Style><Style TargetType="local:LockedRowEditor"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Summary.Locked}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></local:LockedRowEditor.Style></local:LockedRowEditor></StackPanel><StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"><Button Content="⧉" Tag="{Binding}" Click="RowCopy_Click" MinHeight="0" MinWidth="30" Padding="4" Background="Transparent" BorderThickness="0" ToolTip="Copy this item" AutomationProperties.Name="Copy this item"/><Button Content="{Binding PinLabel}" Tag="{Binding}" VerticalAlignment="Center" MinHeight="0" MinWidth="30" Padding="4" Background="Transparent" BorderThickness="0" Click="Pin_Click" ToolTip="Pin or unpin item" Foreground="{DynamicResource AccentBrush}"/></StackPanel></Grid></DataTemplate></ListBox.ItemTemplate>

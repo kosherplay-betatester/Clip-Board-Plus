@@ -5,7 +5,7 @@ namespace ClipboardPlus;
 
 public partial class SettingsWindow : Window
 {
-    private readonly AppSettings original;
+    private AppSettings original;
     private readonly HistoryStore store;
     private readonly Func<AppSettings, Task> save;
     private readonly Action<bool>? suspendShortcut;
@@ -14,6 +14,8 @@ public partial class SettingsWindow : Window
     public SettingsWindow(AppSettings settings, HistoryStore store, Func<AppSettings, Task> save, Action<bool>? suspendShortcut = null)
     {
         original = settings; this.store = store; this.save = save; this.suspendShortcut = suspendShortcut; InitializeComponent();
+        StorageRemindersBox.IsChecked = !settings.StorageRemindersDisabled;
+        ScaleBox.Text = settings.InterfaceScale.ToString(); ScaleSlider.Value = InterfaceSizing.PercentToSlider(settings.InterfaceScale);
         WinV.IsChecked = settings.ReplaceWinV; HotkeyBox.Text = settings.Hotkey;
         WindowsHistoryBox.SelectedIndex = settings.WindowsHistoryMode switch { "On" => 1, "Off" => 2, "Unchanged" => 3, _ => 0 };
         WindowsHistoryStatus.Text = WindowsHistorySettings.Status();
@@ -25,6 +27,27 @@ public partial class SettingsWindow : Window
         SensitiveModeBox.SelectedIndex = settings.SensitiveMode switch { "Skip" => 1, "Lock" => 2, _ => 0 }; UpdateVaultPanels();
         Loaded += async (_, _) => await UpdateUsage();
         Closed += (_, _) => updatesCancellation.Cancel();
+    }
+    private async void Storage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new StorageWindow(store, original, async value => { await save(value); original = value; DiskBox.Text = value.DiskBudgetMb.ToString(); }) { Owner = this };
+        dialog.ShowDialog(); await UpdateUsage();
+    }
+    private void ScaleSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    { if (ScaleBox is not null) ScaleBox.Text = ((int)Math.Round(InterfaceSizing.SliderToPercent(e.NewValue))).ToString(); }
+    private async void ScaleApply_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!int.TryParse(ScaleBox.Text, out int percent) || percent is < 25 or > 250) throw new ArgumentException("Enter a scale from 25% to 250%.");
+            if (InterfaceSizing.Confirm(this, percent))
+            {
+                var confirmed = original with { InterfaceScale = percent };
+                await save(confirmed); original = confirmed; InterfaceSizing.Set(percent);
+            }
+            ScaleBox.Text = original.InterfaceScale.ToString(); ScaleSlider.Value = InterfaceSizing.PercentToSlider(original.InterfaceScale);
+        }
+        catch (Exception error) { ErrorLabel.Text = error.Message; InterfaceSizing.Set(original.InterfaceScale); }
     }
     private async Task UpdateUsage()
     {
@@ -75,6 +98,7 @@ public partial class SettingsWindow : Window
                 ReplaceWinV = WinV.IsChecked == true, Hotkey = HotkeyBox.Text.Trim(), StartWithWindows = StartupBox.IsChecked == true, HideAfterPaste = HideBox.IsChecked == true,
                 WindowsHistoryMode = WindowsHistoryBox.SelectedIndex switch { 1 => "On", 2 => "Off", 3 => "Unchanged", _ => "Automatic" }, WindowsHistoryManaged = true,
                 MaxItems = Read(ItemsBox, "history capacity"), RetentionDays = Read(DaysBox, "retention"), DiskBudgetMb = Read(DiskBox, "disk budget"), CacheBudgetMb = Read(CacheBox, "cache budget"), MaxItemMb = Read(ItemBox, "clip size"),
+                StorageRemindersDisabled = StorageRemindersBox.IsChecked != true,
                 SensitiveMode = SensitiveModeBox.SelectedIndex switch { 1 => "Skip", 2 => "Lock", _ => "Off" },
                 ExcludedApps = string.Join(';', excluded), Theme = ThemeBox.SelectedIndex == 1 ? "Light" : "Dark"
             };
@@ -114,7 +138,7 @@ public partial class SettingsWindow : Window
     private void WindowsSettings_Click(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true });
     private async Task Clear(bool all)
     {
-        if (MessageBox.Show(this, all ? "Delete all saved clips, including pins and snippets?" : "Delete all unpinned clips? Pinned clips and snippets will stay.", "Clear history", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (AppDialog.Show(this, all ? "Delete all saved clips, including pins, snippets, and password-locked items?" : "Delete unpinned, unlocked clips? Pins, snippets, and password-locked clips will stay.", "Clear history", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         try { await store.ClearAsync(all); await UpdateUsage(); ErrorLabel.Text = "History cleared. Original files are unchanged."; }
         catch (Exception e) { ErrorLabel.Text = e.Message; }
     }

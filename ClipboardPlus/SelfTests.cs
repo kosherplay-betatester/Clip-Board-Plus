@@ -16,6 +16,7 @@ internal static class SelfTests
         try
         {
             await ReliabilityTests.RunAsync(root, Check);
+            await HandoffTests.RunAsync(root, Check);
             await ImageTests.RunAsync(root, Check);
             await VaultTests.RunAsync(root, Check);
             await CodeTests.CoreAsync(root, Check);
@@ -185,7 +186,7 @@ internal static class SelfTests
                     {
                         target.Show();
                         if (!args.Contains("--unattended-input")) await clicked.Task.WaitAsync(TimeSpan.FromMinutes(2));
-                        else { target.Activate(); destination.Focus(); await Task.Delay(300); }
+                        else { if (!Native.ActivateTestWindow(new System.Windows.Interop.WindowInteropHelper(target).Handle)) throw new InvalidOperationException("Windows denied foreground permission to the isolated acceptance window."); destination.Focus(); await Task.Delay(300); }
                         var main = new MainWindow(pasteStore, new(), true); main.Show();
                         Check(await main.VerifyPasteAsync(target, destination, expected), "Twenty native pastes alternate clicked rows and normal Paste while stale selection and queue never override the requested item");
                     }
@@ -253,13 +254,13 @@ internal static class SelfTests
             check(received.TryDequeue(out var clip) && clip.Text == "Clipboard Plus integration fixture", "Real WM_CLIPBOARDUPDATE capture on dedicated STA thread");
             await service.PutAsync(new() { Text = "Clipboard Plus replay fixture" });
             await Task.Delay(150);
-            bool replayMatches = System.Windows.Clipboard.GetText() == "Clipboard Plus replay fixture";
+            bool replayMatches = (await ClipboardNativeText.ReadAsync() ?? "") == "Clipboard Plus replay fixture";
             if (!replayMatches || !received.IsEmpty) throw new InvalidOperationException($"Replay mismatch: matches={replayMatches}, captures={received.Count}, owner={Native.ProcessName(Native.GetClipboardOwner())}, sequence={Native.GetClipboardSequenceNumber()}");
             check(true, "Real clipboard replay succeeds without capture feedback loop");
             for (int i = 0; i < 5; i++)
             {
                 uint sequence = await service.PutAsync(new() { Text = $"Fresh replay {i}" });
-                check(System.Windows.Clipboard.GetText() == $"Fresh replay {i}" && Native.GetClipboardSequenceNumber() == sequence, $"Clipboard write {i + 1} completes with fresh content before paste");
+                check((await ClipboardNativeText.ReadAsync() ?? "") == $"Fresh replay {i}" && Native.GetClipboardSequenceNumber() == sequence, $"Clipboard write {i + 1} completes with fresh content before paste");
             }
             Task<uint>? competing = null;
             await service.PublishForPasteAsync(new() { Text = "Intended delivery" }, false, async receipt =>
@@ -267,10 +268,10 @@ internal static class SelfTests
                 check(await service.IsCurrentAsync(receipt), "Paste receipt verifies the exact per-write marker on the real clipboard");
                 competing = service.PutAsync(new() { Text = "Following copy" });
                 await Task.Delay(80);
-                check(!competing.IsCompleted && System.Windows.Clipboard.GetText() == "Intended delivery", "Concurrent app copy cannot replace content while a paste delivery is in progress");
+                check(!competing.IsCompleted && (await ClipboardNativeText.ReadAsync() ?? "") == "Intended delivery", "Concurrent app copy cannot replace content while a paste delivery is in progress");
             });
             await competing!;
-            check(System.Windows.Clipboard.GetText() == "Following copy", "Deferred clipboard writer completes after paste delivery releases the gate");
+            check((await ClipboardNativeText.ReadAsync() ?? "") == "Following copy", "Deferred clipboard writer completes after paste delivery releases the gate");
             service.Paused = true;
             await service.PublishForPasteAsync(new() { Text = "Original receipt" }, false, async receipt =>
             {
@@ -302,7 +303,7 @@ internal static class SelfTests
             var telegramData = new System.Windows.DataObject(); telegramData.SetData("PNG", new MemoryStream(telegramPng), false);
             for (int tries = 0; ; tries++) { try { System.Windows.Clipboard.SetDataObject(telegramData, true); break; } catch (System.Runtime.InteropServices.ExternalException) when (tries < 40) { await Task.Delay(50); } }
             for (int wait = 0; wait < 80 && received.IsEmpty; wait++) await Task.Delay(25);
-            check(received.TryDequeue(out var tgClip) && tgClip.Kind == ClipKind.Image && ImageTests.Bgra(tgClip.Image!)[3] == 255 && ImageTests.Bgra(tgClip.Image!)[0] == ImageTests.Color(0, 0).B, "Real clipboard capture of a Telegram-style PNG keeps colors and is visible");
+            check(received.TryDequeue(out var tgClip) && tgClip.Kind == ClipKind.Image && ImageTests.Bgra(tgClip.Image!)[3] == 0 && ImageTests.Bgra(tgClip.Image!)[0] == ImageTests.Color(0, 0).B, "Real clipboard preserves fully transparent colored PNG from an unverified source");
             var privateData = new System.Windows.DataObject(); privateData.SetText("Do not retain this synthetic fixture"); privateData.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream([1]));
             System.Windows.Clipboard.SetDataObject(privateData, true); await Task.Delay(150);
             check(received.IsEmpty, "Real capture respects history exclusion format");
@@ -314,10 +315,11 @@ internal static class SelfTests
             service.Paused = false; service.Configure(new() { ExcludedApps = "ClipboardPlus" }); System.Windows.Clipboard.SetText("Excluded process synthetic fixture"); await Task.Delay(150);
             check(received.IsEmpty, "Excluded source process is not captured");
             check(issues.IsEmpty, "Live clipboard integration completes without service errors");
+            service.Paused = true; await CaptureQueueTests.RunAsync(check);
             foreach (string fixture in CodeTests.Fixtures)
             {
                 await service.PutAsync(new() { Text = fixture, Html = "<b>Do not substitute this representation</b>" }, true);
-                if (!System.Windows.Clipboard.GetText().Equals(fixture, StringComparison.Ordinal)) throw new InvalidOperationException("Code changed during native clipboard replay");
+                if (!(await ClipboardNativeText.ReadAsync() ?? "").Equals(fixture, StringComparison.Ordinal)) throw new InvalidOperationException("Code changed during native clipboard replay");
             }
             check(true, "Real Windows exact-text clipboard replay preserves all five code fixtures character-for-character");
             if (largeCode) await CodeTests.LargeAsync(Path.Combine(Path.GetTempPath(), "ClipboardPlus-Code-" + Guid.NewGuid().ToString("N")), service, check);

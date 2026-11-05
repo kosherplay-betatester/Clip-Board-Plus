@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 — 2026-11-05
+
+- Decouple clipboard snapshots from persistence; preserve queued payloads across clipboard changes, retry storage failures, report queue exhaustion, and drain accepted snapshots on exit.
+- Read native Unicode clipboard text directly, avoiding intermittent lossy ANSI conversion in the OLE/WPF fallback path.
+- Suppress only the app's own clipboard sequence, allowing external content that retains an internal-format marker.
+- Preserve zero selection on refresh and add Clear selection. Guard complete multi-item and exact-text publication against missing/unsupported data.
+- Add an Explorer rename preservation path using nonactivating history and guarded Enter handling; live Explorer acceptance is still pending.
+- Restrict opaque-alpha repair to Telegram, preserve unknown transparent PNGs, and decode explicit DIBV5 alpha. Guard asynchronous preview requests.
+- Add compact, resizable navigation with separately saved compact and expanded widths.
+- Add 25–250% interface scale with numeric entry, centered 100% slider, confirmation and 15-second rollback. Keep trial values out of persisted settings.
+- Add 90/95/99% storage reminders, opt-out, active-page accounting, and a confirmed quota-expansion dialog with drive-space checks. Preserve pinned and password-locked items during ordinary cleanup.
+- Full regression suite passed 204 checks; noninteractive data suite passed 62. A native-input harness verified 20 repeated pastes. Live Explorer rename, Telegram, physical mouse macros, and physical multi-monitor DPI transitions remain compatibility checks. See [verification](docs/VERIFICATION-1.3.0.md).
+
 ## 1.2.0 — 2026-10-28
 
 - **Sensitive content protection.** New Settings section: off, *Don't save*, or *Lock with a password*. Detection is local (card numbers with Luhn check, IBAN, API keys, GitHub/AWS tokens, JWTs, private keys, labelled passwords in English/Hebrew, mixed-class password-like tokens). Locked clips are encrypted to a key only your password or recovery code can unwrap; capture keeps working while locked. They appear as 🔒 rows, are not searchable or previewable, relock after 5 minutes (or *Lock now*), and ask for the password when you paste/copy/preview them.

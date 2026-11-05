@@ -54,6 +54,30 @@ public readonly record struct PasteDestination(IntPtr Window, IntPtr Focus, uint
 
 internal static class Native
 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
+    internal static bool IsExplorerRename(PasteDestination destination)
+    {
+        var name = new StringBuilder(256);
+        return ValidDestination(destination) && ProcessName(destination.Window).Equals("explorer", StringComparison.OrdinalIgnoreCase)
+            && destination.Focus != IntPtr.Zero && GetClassName(destination.Focus, name, name.Capacity) > 0
+            && name.ToString().Equals("Edit", StringComparison.OrdinalIgnoreCase);
+    }
+    // Acceptance harness only: attach its own test window to the current input queue.
+    // Production paste never uses this; it continues to reject a changed foreground target.
+    internal static bool ActivateTestWindow(IntPtr window)
+    {
+        uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _), current = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != current && AttachThreadInput(current, foregroundThread, true);
+        try { SetForegroundWindow(window); return GetForegroundWindow() == window; }
+        finally { if (attached) AttachThreadInput(current, foregroundThread, false); }
+    }
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+    internal static void SetNoActivate(IntPtr window, bool enabled)
+    {
+        long style = GetWindowLongPtr(window, -20).ToInt64();
+        SetWindowLongPtr(window, -20, new IntPtr(enabled ? style | 0x08000000L : style & ~0x08000000L));
+    }
     [StructLayout(LayoutKind.Sequential)] private struct GUIINFO { public uint Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GUIINFO info);
     [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);

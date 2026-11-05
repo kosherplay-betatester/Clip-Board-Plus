@@ -4,6 +4,16 @@
 
 [Download the latest Windows release](https://github.com/kosherplay-betatester/Clip-Board-Plus/releases/latest) · [Report a bug](https://github.com/kosherplay-betatester/Clip-Board-Plus/issues) · [Changelog](CHANGELOG.md)
 
+## New in 1.3.0
+
+Version 1.3.0 includes compact resizable navigation, **Clear selection**, interface scaling from **25% to 250%** with a **15-second rollback**, and history-storage reminders at **90%, 95%, and 99%**. Clipboard reading and persistence now use separate queues, and ordinary cleanup preserves pinned and password-locked items.
+
+The full regression suite passed 204 checks; a separate native-input harness verified repeated delivery to a real Windows text field. See the [verification report](docs/VERIFICATION-1.3.0.md) for measured results and app-specific compatibility limits.
+
+Selection is scoped to the current query/page; Clear selection also clears selected rows outside the viewport. Normal Paste/Enter prepares the entire selection in list order. A mixed text/attachment selection explains that the destination chooses which clipboard formats it accepts. Exact text never silently drops selected images.
+
+Settings → Interface scale applies a temporary trial; Yes saves it, while No, closing, or 15 seconds without confirmation restores the previous scale. Settings → Expand storage quota shows active database usage, physical files, quota growth, and free drive space. Growth is confirmed and does not preallocate storage. Clear history never deletes referenced source files.
+
 ![Clipboard Plus history](docs/images/history-dark.png)
 
 ## Your clipboard can do more
@@ -48,9 +58,9 @@ A native Windows clipboard history app built with .NET 10, WPF, Windows clipboar
 
 [Browse every release and its notes](https://github.com/kosherplay-betatester/Clip-Board-Plus/releases). Requires Windows 10 version 2004 or later / Windows 11, x64.
 
-Download **ClipboardPlus-Setup-1.2.3-win-x64.exe** from GitHub Releases and follow the setup wizard. It installs for your Windows account without administrator privileges and offers a desktop shortcut, optional startup at sign-in, and launch on completion. Updates reuse the same installation; your separate clipboard history is preserved. Uninstall through Windows Apps.
+Download **ClipboardPlus-Setup-1.3.0-win-x64.exe** from GitHub Releases and follow the setup wizard. It installs for your Windows account without administrator privileges and offers a desktop shortcut, optional startup at sign-in, and launch on completion. Updates reuse the same installation; your separate clipboard history is preserved. Uninstall through Windows Apps.
 
-**1.1.5 fixes garbled `??????` text copied from Chrome (and repairs saved clips), and also fixes black/transparent images copied from Telegram (and repairs the ones already saved), retries clipboard captures that were silently dropped, pastes a multi-item selection directly, and fits at least five clips in the window at 100% and 175% scaling on a 1080p display.** Earlier releases added exact-code handling, the fixed Actions menu, and stable selection. It repairs existing blank text previews, recovers text from HTML/RTF-only copies, keeps rows stable while you choose a clip, and separates queued paste from normal Paste/Enter. Use Settings → Check for updates or download the new installer. Setup asks before closing a running app and keeps it running if you decline. Silent setup will not close a running app automatically.
+**1.3.0 improves clipboard capture reliability, preserves an empty selection, adds compact navigation and safe interface scaling, and makes storage usage and quota growth explicit.** It retains exact-text paste, rich-text recovery, encrypted history, pins, snippets, media previews, and manual update checks. See the verification report for app-specific limits. Setup asks before closing a running app and leaves it running if you decline; silent setup refuses to close it automatically.
 
 Prefer portable? Extract **ClipboardPlus-win-x64.zip** into a permanent folder and run **ClipboardPlus.exe**. Both downloads include .NET and work offline after download.
 

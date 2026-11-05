@@ -7,6 +7,7 @@ namespace ClipboardPlus;
 // Taken literally that is a fully invisible image; the color channels are still correct.
 internal static class ImageFidelity
 {
+    internal static bool IsTelegram(string source) => string.Equals(Path.GetFileNameWithoutExtension(source), "Telegram", StringComparison.OrdinalIgnoreCase);
     internal static bool IsInvisibleButColored(byte[] bgra)
     {
         bool anyColor = false;
@@ -17,9 +18,10 @@ internal static class ImageFidelity
         }
         return anyColor;
     }
-    internal static BitmapSource Normalize(BitmapSource source, out bool repaired)
+    internal static BitmapSource Normalize(BitmapSource source, out bool repaired, bool repairKnownOpaque = false)
     {
         repaired = false;
+        if (!repairKnownOpaque) return source;
         var bgra = source.Format == PixelFormats.Bgra32 ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         int stride = bgra.PixelWidth * 4; var pixels = new byte[stride * bgra.PixelHeight];
         bgra.CopyPixels(pixels, stride, 0);
@@ -29,12 +31,12 @@ internal static class ImageFidelity
         var fixedBitmap = BitmapSource.Create(bgra.PixelWidth, bgra.PixelHeight, source.DpiX, source.DpiY, PixelFormats.Bgra32, null, pixels, stride);
         fixedBitmap.Freeze(); return fixedBitmap;
     }
-    // Returns the original bytes untouched unless the image is invisible yet carries color data.
-    internal static byte[] NormalizePng(byte[] png)
+    // Repair is opt-in for a known source; unknown transparent images retain their original bytes.
+    internal static byte[] NormalizePng(byte[] png, bool repairKnownOpaque = false)
     {
         using var stream = new MemoryStream(png);
         var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-        var result = Normalize(frame, out bool repaired);
+        var result = Normalize(frame, out bool repaired, repairKnownOpaque);
         if (!repaired) return png;
         return Encode(result);
     }

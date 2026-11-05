@@ -12,6 +12,7 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        InterfaceSizing.Initialize();
         int installerArtIndex = Array.IndexOf(e.Args, "--write-installer-art");
         if (installerArtIndex >= 0 && installerArtIndex + 1 < e.Args.Length) { IconFactory.WriteInstallerArt(e.Args[installerArtIndex + 1]); Shutdown(); return; }
         int iconIndex = Array.IndexOf(e.Args, "--write-icon");
@@ -19,6 +20,10 @@ public partial class App : System.Windows.Application
         {
             IconFactory.Write(e.Args[iconIndex + 1]); Shutdown(); return;
         }
+        int routingTest = Array.IndexOf(e.Args, "--routing-test");
+        if (routingTest >= 0 && routingTest + 1 < e.Args.Length) { Shutdown(await DataTests.RoutingAsync(e.Args[routingTest + 1])); return; }
+        int dataTest = Array.IndexOf(e.Args, "--data-test");
+        if (dataTest >= 0 && dataTest + 1 < e.Args.Length) { Shutdown(await DataTests.RunAsync(e.Args[dataTest + 1])); return; }
         if (e.Args.Contains("--self-test"))
         {
             int result = await SelfTests.RunAsync(e.Args); Shutdown(result); return;
@@ -27,7 +32,7 @@ public partial class App : System.Windows.Application
         DataRoot = demo ? Path.Combine(Path.GetTempPath(), "ClipboardPlus-Demo") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipboardPlus");
         if (e.Args.Contains("--render-proof")) DataRoot = Path.Combine(Path.GetTempPath(), "ClipboardPlus-Proof-" + Guid.NewGuid().ToString("N"));
         mutex = new Mutex(true, "Local\\ClipboardPlus-" + Environment.UserName + (demo ? "-demo" : ""), out bool first);
-        if (!first) { MessageBox.Show("Clipboard Plus is already running. Use your shortcut or the tray icon to open it.", "Clipboard Plus"); Shutdown(); return; }
+        if (!first) { AppDialog.Show("Clipboard Plus is already running. Use your shortcut or the tray icon to open it.", "Clipboard Plus"); Shutdown(); return; }
         DispatcherUnhandledException += OnUnhandled;
         try
         {
@@ -40,7 +45,7 @@ public partial class App : System.Windows.Application
             var store = await Task.Run(() => new HistoryStore(DataRoot, settings));
             await store.MaintainAsync();
             if (demo) await DemoData.SeedAsync(store);
-            ApplyTheme(settings.Theme);
+            ApplyTheme(settings.Theme); InterfaceSizing.Set(settings.InterfaceScale);
             var window = new MainWindow(store, settings, demo);
             MainWindow = window;
             await window.InitializeAsync();
@@ -54,12 +59,12 @@ public partial class App : System.Windows.Application
             int fixtureIndex = Array.IndexOf(e.Args, "--media-fixtures");
             if (proofIndex >= 0 && proofIndex + 1 < e.Args.Length) await window.RenderProofAsync(e.Args[proofIndex + 1], fixtureIndex >= 0 && fixtureIndex + 1 < e.Args.Length ? e.Args[fixtureIndex + 1] : null);
         }
-        catch (Exception error) { MessageBox.Show("Clipboard Plus could not start. Your saved data has not been reset.\n\n" + error.Message, "Clipboard Plus"); Shutdown(1); }
+        catch (Exception error) { AppDialog.Show("Clipboard Plus could not start. Your saved data has not been reset.\n\n" + error.Message, "Clipboard Plus"); Shutdown(1); }
     }
     private static void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         e.Handled = true;
-        MessageBox.Show("The operation could not finish.\n\n" + e.Exception.Message, "Clipboard Plus");
+        AppDialog.Show("The operation could not finish.\n\n" + e.Exception.Message, "Clipboard Plus");
     }
     public static void ApplyTheme(string theme)
     {

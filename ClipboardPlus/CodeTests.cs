@@ -73,7 +73,7 @@ internal static class CodeTests
         {
             var restored = (await reopened.GetAsync(id))!;
             await service.PutAsync(restored, true);
-            check(System.Windows.Clipboard.GetText().Equals(original, StringComparison.Ordinal), "32 MiB code clip reopens from disk and returns to the real Windows clipboard with exact character equality");
+            check((await ClipboardNativeText.ReadAsync() ?? "").Equals(original, StringComparison.Ordinal), "32 MiB code clip reopens from disk and returns to the real Windows clipboard with exact character equality");
             check((await reopened.QueryAsync(new("ConsoleWriteLine"))).Count == 0 && (await reopened.QueryAsync(new("console value"))).Single().Id == id, "Large code remains searchable through its bounded keyword index");
         }
         check(timer.Elapsed < TimeSpan.FromSeconds(30), $"32 MiB encrypted save/reopen/clipboard round trip finishes in {timer.Elapsed.TotalSeconds:0.00}s on the test machine");

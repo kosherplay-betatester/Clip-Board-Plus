@@ -137,7 +137,7 @@ public sealed class HistoryStore : IDisposable
         tx.Commit();
         Prune();
         using var exists = Command("SELECT COUNT(*) FROM clips WHERE id=$id", ("$id", id));
-        if ((long)exists.ExecuteScalar()! == 0) throw new InvalidOperationException("History budget is full. Remove some pins or increase the disk budget.");
+        if ((long)exists.ExecuteScalar()! == 0) throw new InvalidOperationException("History budget is full. Remove protected clips or increase the disk budget.");
         return id;
     }
     private static byte[]? MakeThumbnail(byte[]? image)
@@ -250,7 +250,7 @@ public sealed class HistoryStore : IDisposable
             rd.Close();
             if (payload.Image is not { } image) continue;
             byte[] repaired;
-            try { repaired = ImageFidelity.NormalizePng(image); } catch (Exception) { continue; }
+            try { repaired = ImageFidelity.NormalizePng(image, ImageFidelity.IsTelegram(payload.Source)); } catch (Exception) { continue; }
             if (ReferenceEquals(repaired, image)) continue;
             var bytes = JsonSerializer.SerializeToUtf8Bytes(payload with { Image = repaired }, payloadJson);
             summary = summary with { Thumbnail = MakeThumbnail(repaired) };
@@ -311,20 +311,20 @@ public sealed class HistoryStore : IDisposable
     public Task<long> LockedCountAsync() => Work(() => { using var c = Command("SELECT COUNT(*) FROM clips WHERE locked=1"); return (long)c.ExecuteScalar()!; });
     // Used when the password and recovery code are both lost: the locked items cannot be read, so they are removed.
     public Task<long> DeleteLockedAsync() => Work(() => { using var c = Command("DELETE FROM clips WHERE locked=1"); long n = c.ExecuteNonQuery(); cache.Clear(); Compact(); return n; });
-    public Task ClearAsync(bool includePinned) => Work(() => { Execute(includePinned ? "DELETE FROM clips" : "DELETE FROM clips WHERE pinned=0"); cache.Clear(); Compact(); return true; });
+    public Task ClearAsync(bool includePinned) => Work(() => { Execute(includePinned ? "DELETE FROM clips" : "DELETE FROM clips WHERE pinned=0 AND locked=0"); cache.Clear(); Compact(); return true; });
     public Task ConfigureAsync(AppSettings value) => Work(() => { value.Validate(); settings = value; cache.SetBudget(value.CacheBudgetMb * 1048576L); Prune(); return true; });
     public Task MaintainAsync() => Work(() => { Prune(); return true; });
     private void Prune()
     {
         int removed = 0;
-        using (var c = Command("DELETE FROM clips WHERE pinned=0 AND updated < $cut", ("$cut", DateTimeOffset.UtcNow.AddDays(-settings.RetentionDays).ToUnixTimeMilliseconds()))) removed += c.ExecuteNonQuery();
-        using (var c = Command("DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pinned=0 ORDER BY updated DESC,id DESC LIMIT -1 OFFSET MAX(0,$max-(SELECT COUNT(*) FROM clips WHERE pinned=1)))", ("$max", settings.MaxItems))) removed += c.ExecuteNonQuery();
+        using (var c = Command("DELETE FROM clips WHERE pinned=0 AND locked=0 AND updated < $cut", ("$cut", DateTimeOffset.UtcNow.AddDays(-settings.RetentionDays).ToUnixTimeMilliseconds()))) removed += c.ExecuteNonQuery();
+        using (var c = Command("DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pinned=0 AND locked=0 ORDER BY updated DESC,id DESC LIMIT -1 OFFSET MAX(0,$max-(SELECT COUNT(*) FROM clips WHERE pinned=1 OR locked=1)))", ("$max", settings.MaxItems))) removed += c.ExecuteNonQuery();
         // Include the search index and database overhead in the storage budget, not just clip payloads.
         while (UsedPages() > settings.DiskBudgetMb * 1048576L)
         {
-            using var c = Command("DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pinned=0 ORDER BY updated,id LIMIT 1)");
+            using var c = Command("DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE pinned=0 AND locked=0 ORDER BY updated,id LIMIT 1)");
             int count = c.ExecuteNonQuery();
-            if (count == 0) break; // Pins are never silently destroyed.
+            if (count == 0) break; // Pinned and password-protected clips are never silently destroyed.
             removed += count;
         }
         if (removed > 0) { cache.Clear(); Compact(); }
@@ -339,7 +339,7 @@ public sealed class HistoryStore : IDisposable
     public Task<StoreStats> StatsAsync() => Work(() =>
     {
         using var c = Command("SELECT COUNT(*),COALESCE(SUM(pinned),0),COALESCE(SUM(bytes),0) FROM clips"); using var r = c.ExecuteReader(); r.Read();
-        return new StoreStats(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), Directory.EnumerateFiles(Root, "history.db*").Sum(p => new FileInfo(p).Length));
+        return new StoreStats(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), Directory.EnumerateFiles(Root, "history.db*").Sum(p => new FileInfo(p).Length), UsedPages());
     });
     public void Dispose()
     {

@@ -25,8 +25,9 @@ internal static class ImageTests
     internal static async Task RunAsync(string root, Action<bool, string> check)
     {
         var telegram = MakePng(6, 5, Color);
+        check(ReferenceEquals(ImageFidelity.NormalizePng(telegram), telegram), "Fully transparent colored PNG from an unknown source remains byte-identical");
         var original = Bgra(telegram);
-        var fixedPng = ImageFidelity.NormalizePng(telegram); var fixedPixels = Bgra(fixedPng);
+        var fixedPng = ImageFidelity.NormalizePng(telegram, true); var fixedPixels = Bgra(fixedPng);
         check(original.Where((_, i) => i % 4 == 3).All(a => a == 0) && fixedPixels.Where((_, i) => i % 4 == 3).All(a => a == 255) && SameColor(original, fixedPixels), "Telegram-style PNG (colors present, alpha 0 everywhere) becomes opaque with identical RGB values");
         var transparent = MakePng(4, 4, (x, y) => x < 2 ? ((byte)200, (byte)100, (byte)50, (byte)0) : ((byte)10, (byte)20, (byte)30, (byte)255));
         check(ReferenceEquals(ImageFidelity.NormalizePng(transparent), transparent), "A genuinely transparent region is never made opaque");
@@ -54,6 +55,19 @@ internal static class ImageTests
         var fromDib32 = ClipboardService.ReadPayload(data32, "Dib app", 1048576)!;
         var dib32Pixels = Bgra(fromDib32.Image!);
         check(fromDib32.Kind == ClipKind.Image && dib32Pixels[3] == 255 && dib32Pixels[7] == 255 && dib32Pixels[0] == 1 && dib32Pixels[6] == 6, "A DIB-only image with unused alpha bytes is captured opaque with its colors");
+
+        var v5 = new byte[124 + 8];
+        BitConverter.GetBytes(124).CopyTo(v5, 0); BitConverter.GetBytes(2).CopyTo(v5, 4); BitConverter.GetBytes(-1).CopyTo(v5, 8);
+        BitConverter.GetBytes((short)1).CopyTo(v5, 12); BitConverter.GetBytes((short)32).CopyTo(v5, 14); BitConverter.GetBytes(3).CopyTo(v5, 16);
+        BitConverter.GetBytes(0x00ff0000u).CopyTo(v5, 40); BitConverter.GetBytes(0x0000ff00u).CopyTo(v5, 44);
+        BitConverter.GetBytes(0x000000ffu).CopyTo(v5, 48); BitConverter.GetBytes(0xff000000u).CopyTo(v5, 52);
+        byte[] expectedV5 = [12, 34, 56, 0, 78, 90, 123, 128]; expectedV5.CopyTo(v5, 124);
+        var v5Data = new System.Windows.DataObject(); v5Data.SetData("Format17", new MemoryStream(v5), false);
+        check(Bgra(ClipboardService.ReadPayload(v5Data, "Design tool", 1048576)!.Image!).SequenceEqual(expectedV5), "CF_DIBV5 preserves top-down channels and explicit zero/half alpha");
+        var premultiplied = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null, new byte[] { 25, 50, 75, 128 }, 4);
+        var premulData = new System.Windows.DataObject(); premulData.SetImage(premultiplied);
+        var straight = Bgra(ClipboardService.ReadPayload(premulData, "Design tool", 1048576)!.Image!);
+        check(Math.Abs(straight[0] - 50) <= 1 && Math.Abs(straight[1] - 100) <= 1 && Math.Abs(straight[2] - 149) <= 1 && straight[3] == 128, "Premultiplied bitmap converts to straight PNG colors without losing half alpha");
 
         var tg = new System.Windows.DataObject(); tg.SetData("PNG", new MemoryStream(telegram), false);
         var captured = ClipboardService.ReadPayload(tg, "Telegram", 4194304)!;

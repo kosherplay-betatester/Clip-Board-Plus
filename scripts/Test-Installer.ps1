@@ -1,4 +1,4 @@
-param([string]$Version = '1.2.3')
+param([string]$Version = '1.3.0')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $releaseRoot = Join-Path $projectRoot "artifacts\releases\v$Version"

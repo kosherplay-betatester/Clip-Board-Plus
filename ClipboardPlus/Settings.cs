@@ -7,6 +7,13 @@ public sealed record AppSettings
     public int DiskBudgetMb { get; init; } = 512;
     public int CacheBudgetMb { get; init; } = 32;
     public int MaxItemMb { get; init; } = 16;
+    public int InterfaceScale { get; init; } = 100;
+    public double SidebarWidth { get; init; } = 56;
+    public double SidebarExpandedWidth { get; init; } = 180;
+    public bool SidebarExpanded { get; init; }
+    public bool StorageRemindersDisabled { get; init; }
+    public int StorageWarningLevel { get; init; }
+    public int StorageWarningBudgetMb { get; init; }
     public string Hotkey { get; init; } = "Ctrl+Shift+V";
     public bool ReplaceWinV { get; init; }
     public string WindowsHistoryMode { get; init; } = "Automatic";
@@ -19,6 +26,9 @@ public sealed record AppSettings
     public string SkippedUpdateVersion { get; init; } = ""; // "Don't remind me" until a newer version than this appears
     public void Validate()
     {
+        if (InterfaceScale is < 25 or > 250) throw new ArgumentException("Interface scale must be between 25% and 250%.");
+        if (!double.IsFinite(SidebarExpandedWidth) || SidebarExpandedWidth is < 180 or > 240) throw new ArgumentException("Expanded sidebar width must be between 180 and 240.");
+        if (!double.IsFinite(SidebarWidth) || SidebarWidth is < 48 or > 240) throw new ArgumentException("Sidebar width must be between 48 and 240.");
         if (SensitiveMode is not ("Off" or "Skip" or "Lock")) throw new ArgumentException("Choose a sensitive-content option.");
         if (WindowsHistoryMode is not ("Automatic" or "On" or "Off" or "Unchanged")) throw new ArgumentException("Choose a Windows history preference.");
         if (MaxItems is < 100 or > 1000000) throw new ArgumentException("History capacity must be between 100 and 1,000,000 items.");

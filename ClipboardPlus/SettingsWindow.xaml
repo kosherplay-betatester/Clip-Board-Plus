@@ -3,6 +3,9 @@
   <StackPanel DockPanel.Dock="Top" Margin="0,0,0,18"><TextBlock Text="Make it yours" FontSize="26" FontWeight="SemiBold"/><TextBlock Text="Fast by default. Flexible when you need it." Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0"/></StackPanel>
   <StackPanel DockPanel.Dock="Bottom" Margin="0,16,0,0"><TextBlock x:Name="ErrorLabel" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/><DockPanel><Button Content="Save settings" Style="{StaticResource AccentButton}" Click="Save_Click" DockPanel.Dock="Right" IsDefault="True"/><Button Content="Cancel" Click="Cancel_Click" HorizontalAlignment="Left" IsCancel="True"/></DockPanel></StackPanel>
   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,14,0">
+   <TextBlock Text="INTERFACE SCALE" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8"/>
+   <DockPanel><Button Content="Apply scale" DockPanel.Dock="Right" Click="ScaleApply_Click"/><TextBox x:Name="ScaleBox" Width="75" DockPanel.Dock="Right" AutomationProperties.Name="Interface scale percent"/><TextBlock Text="25%–250% (100% default)" VerticalAlignment="Center"/></DockPanel>
+   <Slider x:Name="ScaleSlider" Minimum="0" Maximum="100" Value="50" ValueChanged="ScaleSlider_Changed" Margin="0,12,0,20" AutomationProperties.Name="Interface scale slider; center is 100 percent"/>
    <TextBlock Text="SHORTCUT &amp; BEHAVIOR" Foreground="{DynamicResource AccentBrush}" FontSize="11" FontWeight="SemiBold"/>
    <CheckBox x:Name="WinV" Content="Use Win + V for Clipboard Plus" Checked="WinV_Changed" Unchecked="WinV_Changed"/>
    <TextBlock Text="Opens Clipboard Plus with Win + V. Choose below whether Windows should also keep its own history." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
@@ -20,13 +23,14 @@
    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
     <TextBlock Text="Maximum history items" VerticalAlignment="Center"/><TextBox x:Name="ItemsBox" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Maximum history items"/>
     <TextBlock Text="Keep unpinned items (days)" Grid.Row="1" VerticalAlignment="Center"/><TextBox x:Name="DaysBox" Grid.Row="1" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Retention days"/>
-    <TextBlock Text="History disk budget (MB)" Grid.Row="2" VerticalAlignment="Center"/><TextBox x:Name="DiskBox" Grid.Row="2" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Disk budget MB"/>
+    <TextBlock Text="History disk budget (MB)" Grid.Row="2" VerticalAlignment="Center"/><TextBox IsReadOnly="True" x:Name="DiskBox" Grid.Row="2" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Disk budget MB"/>
     <TextBlock Text="Memory cache budget (MB)" Grid.Row="3" VerticalAlignment="Center"/><TextBox x:Name="CacheBox" Grid.Row="3" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Memory cache MB"/>
     <TextBlock Text="Maximum single clip (MB)" ToolTip="1–64 MB. Raise this for very large code clips." Grid.Row="4" VerticalAlignment="Center"/><TextBox x:Name="ItemBox" Grid.Row="4" Grid.Column="1" Margin="0,4" AutomationProperties.Name="Maximum clip MB"/>
    </Grid>
    <TextBlock Text="Text is never truncated to fit. Oversized text is rejected with a notice. If only extra rich formatting is too large, the full original plain text is kept. History lives on disk. The cache is only a small working set, not a hard cap on total app RAM. Previewing media uses extra memory temporarily. File references do not duplicate source files." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,10,0,8"/>
-   <TextBlock Text="Oldest unpinned clips are removed first. Pins are kept even if they exceed your limits; remove pins or raise the budget if new clips cannot be saved." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+   <TextBlock Text="Oldest unpinned, unlocked clips are removed first. Pins and password-locked clips are kept even if they exceed your limits; remove pins or raise the budget if new clips cannot be saved." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
    <TextBlock x:Name="UsageLabel" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,12"/>
+   <Button Content="Expand storage quota…" HorizontalAlignment="Left" Click="Storage_Click"/><CheckBox x:Name="StorageRemindersBox" Content="Show storage reminders at 90%, 95%, and 99%"/>
    <Button Content="Use recommended memory cache" HorizontalAlignment="Left" Click="Recommend_Click"/>
    <TextBlock Text="SENSITIVE CONTENT" Foreground="{DynamicResource AccentBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,24,0,12"/>
    <TextBlock Text="Detects card numbers, bank account numbers (IBAN), API keys, tokens, private keys and passwords in copied text. Detection happens on this PC only." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,0,0,8"/>
