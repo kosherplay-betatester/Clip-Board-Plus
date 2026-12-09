@@ -45,6 +45,7 @@ internal static class HandoffTests
         check(await MainWindow.VerifyClearSelectionAsync(store), "Clear selection removes offscreen items, remains empty after refresh and search, disables stale actions");
         await VerifyScaleDialogsAsync(root, check);
         await VerifyQuotaDialogsAsync(root, check);
+        check(await MainWindow.VerifyNarrowWindowAsync(store), "Window narrows to 480 DIPs with a compact rail, and the rail labels return when widened or dragged wide");
         check(await MainWindow.VerifySidebarAsync(store), "Sidebar toggles and independent compact/expanded drag widths persist without overwriting each other");
     }
     private static async Task VerifyScaleDialogsAsync(string root, Action<bool, string> check)

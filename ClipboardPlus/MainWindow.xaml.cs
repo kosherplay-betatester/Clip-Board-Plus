@@ -589,18 +589,37 @@ public partial class MainWindow : Window
         if (answer.Expand) new StorageWindow(store, settings, async value => { value.Save(store.Root); settings = value; await store.ConfigureAsync(value); clipboard.Configure(value); }) { Owner = this }.ShowDialog();
     }
     internal void ScaleSplitter() { double width = Math.Max(8, 6 / (InterfaceSizing.Percent / 100d)); SplitterColumn.Width = new GridLength(width); SidebarSplitter.Width = width; }
+    private const double NarrowWindow = 640, ExpandedSidebarThreshold = 130;
+    private bool sidebarTextExpanded;
+    private bool IsNarrow => ActualWidth > 0 && ActualWidth < NarrowWindow;
     private void UpdateSidebar()
     {
-        SidebarColumn.Width = new GridLength(settings.SidebarExpanded ? settings.SidebarExpandedWidth : settings.SidebarWidth);
+        // A narrow window always uses the compact rail so the toolbar keeps its room; settings are not changed.
+        double width = IsNarrow ? 56 : settings.SidebarExpanded ? settings.SidebarExpandedWidth : settings.SidebarWidth;
+        SidebarColumn.Width = new GridLength(width);
+        SetSidebarText(width >= ExpandedSidebarThreshold, true);
+    }
+    // Labels follow the real column width, so dragging the splitter wide always shows the text and narrow always hides it.
+    private void SetSidebarText(bool expanded, bool force = false)
+    {
+        if (!force && expanded == sidebarTextExpanded) return;
+        sidebarTextExpanded = expanded;
         foreach (var button in SidebarPanel.Children.OfType<Button>().Skip(1))
         {
             string icon = button == PauseButton ? (clipboard?.Paused == true ? "▶" : "Ⅱ") : button.Content.ToString()!.Split(' ')[0];
-            button.Content = settings.SidebarExpanded ? icon + "  " + button.ToolTip : icon;
+            button.Content = expanded ? icon + "  " + button.ToolTip : icon;
             button.Padding = new Thickness(4, 7, 4, 7);
             button.Margin = new Thickness(0, 2, 0, 2);
             System.Windows.Automation.AutomationProperties.SetName(button, button.ToolTip.ToString());
         }
-        ShortcutLabel.Visibility = settings.SidebarExpanded ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutLabel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void SidebarBorder_SizeChanged(object sender, SizeChangedEventArgs e) => SetSidebarText(e.NewSize.Width >= ExpandedSidebarThreshold);
+    private bool wasNarrow;
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        TaglineLabel.Visibility = ActualWidth < 600 ? Visibility.Collapsed : Visibility.Visible;
+        if (IsNarrow != wasNarrow) { wasNarrow = IsNarrow; if (settings is not null) UpdateSidebar(); }
     }
     private void Hamburger_Click(object sender, RoutedEventArgs e)
     {
@@ -610,9 +629,11 @@ public partial class MainWindow : Window
     private void Sidebar_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
         // Expanded and compact widths remain independent, including after dragging.
-        settings = settings.SidebarExpanded
-            ? settings with { SidebarExpandedWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 240) }
-            : settings with { SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 48, 240) };
+        if (IsNarrow) { UpdateSidebar(); return; }
+        double width = SidebarColumn.ActualWidth;
+        settings = width >= ExpandedSidebarThreshold
+            ? settings with { SidebarExpanded = true, SidebarExpandedWidth = Math.Clamp(width, 180, 240) }
+            : settings with { SidebarExpanded = false, SidebarWidth = Math.Clamp(width, 48, 129) };
         UpdateSidebar();
         try { settings.Save(store.Root); } catch (Exception error) { SetStatus(error.Message); }
     }
@@ -825,6 +846,27 @@ public partial class MainWindow : Window
         }
         finally { window.Cleanup(); window.Close(); }
     }
+    internal static async Task<bool> VerifyNarrowWindowAsync(HistoryStore store)
+    {
+        var window = new MainWindow(store, new() { Hotkey = "Ctrl+Alt+F9" }, true) { ShowActivated = false };
+        try
+        {
+            await window.InitializeAsync(); window.Show(); window.UpdateLayout();
+            if (window.MinWidth > 500) return false;
+            // Drag the rail wide while compact: labels must appear (they used to stay icon-only).
+            window.SidebarColumn.Width = new GridLength(210); window.UpdateLayout();
+            if (!window.Sidebar_HasLabels()) return false;
+            window.Sidebar_DragCompleted(window, new(30, 0, false));
+            if (!window.settings.SidebarExpanded) return false;
+            // Narrow window: compact rail, hidden tagline, settings untouched; wide again restores labels.
+            window.Width = 500; window.UpdateLayout();
+            if (window.SidebarColumn.ActualWidth != 56 || window.Sidebar_HasLabels() || window.TaglineLabel.IsVisible || !window.settings.SidebarExpanded) return false;
+            window.Width = 870; window.UpdateLayout();
+            return window.SidebarColumn.ActualWidth >= 180 && window.Sidebar_HasLabels() && window.TaglineLabel.IsVisible;
+        }
+        finally { window.Cleanup(); window.Close(); }
+    }
+    private bool Sidebar_HasLabels() => SidebarPanel.Children.OfType<Button>().Skip(1).All(b => b.Content.ToString()!.Contains("  "));
     internal static async Task<bool> VerifyClearSelectionAsync(HistoryStore store)
     {
         var window = new MainWindow(store, new() { Hotkey = "Ctrl+Alt+F9" }, true);

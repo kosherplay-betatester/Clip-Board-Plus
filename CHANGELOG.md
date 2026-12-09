@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-09
+
+- Window can be narrowed to 480 DIPs; below 640 the navigation rail stays compact, the tagline hides, and toolbar buttons stay visible.
+- Fix navigation labels staying icon-only after the rail was dragged wide: labels now follow the real rail width, and dragging wide switches to the expanded state.
+
 ## 1.3.0 — 2026-11-05
 
 - Decouple clipboard snapshots from persistence; preserve queued payloads across clipboard changes, retry storage failures, report queue exhaustion, and drain accepted snapshots on exit.
